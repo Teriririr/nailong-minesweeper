@@ -1,0 +1,10 @@
+﻿# Windows
+Thumbs.db
+desktop.ini
+*.lnk
+*.log
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
