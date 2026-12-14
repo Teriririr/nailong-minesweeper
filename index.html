@@ -454,15 +454,78 @@
         0%, 100% { opacity: .55; }
         50%      { opacity: 1; }
       }
+      /* ===== 静音按钮 ===== */
+      .levels .nl-mute-btn {
+        background: #fff4dd;
+        color: #8a5a20;
+        box-shadow: 0 2px 0 #e8cd9a;
+      }
+      .levels .nl-mute-btn:hover { background: #ffefcf; color: #7a4a10; }
+      .levels .nl-mute-btn.off {
+        background: #e9e9e9;
+        color: #9a9a9a;
+        box-shadow: 0 2px 0 #d6d6d6;
+      }
     </style>
   </head>
   <body>
+    <script>
+/* ===== 全局静音开关（记住上次状态）===== */
+window.NLAudio = (function () {
+  var KEY = 'nl-muted';
+  var muted = false;
+  try { muted = localStorage.getItem(KEY) === '1'; } catch (e) {}
+  var subs = [];
+
+  function apply () {
+    ['nlWinAudio', 'nlLoseAudio'].forEach(function (id) {
+      var a = document.getElementById(id);
+      if (!a) return;
+      a.muted = muted;
+      if (muted) { try { a.pause(); a.currentTime = 0; } catch (e) {} }
+    });
+    var btn = document.getElementById('nlMute');
+    if (btn) {
+      btn.textContent = muted ? '🔇 静音' : '🔊 音效';
+      btn.classList.toggle('off', muted);
+      btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    }
+    subs.forEach(function (fn) { try { fn(muted); } catch (e) {} });
+  }
+
+  function set (v) {
+    muted = !!v;
+    try { localStorage.setItem(KEY, muted ? '1' : '0'); } catch (e) {}
+    apply();
+  }
+
+  var api = {
+    isMuted: function () { return muted; },
+    set: set,
+    toggle: function () { set(!muted); },
+    on: function (fn) { subs.push(fn); try { fn(muted); } catch (e) {} }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', apply);
+  } else {
+    apply();
+  }
+  return api;
+})();
+
+document.addEventListener('DOMContentLoaded', function () {
+  var btn = document.getElementById('nlMute');
+  if (btn) btn.addEventListener('click', function () { window.NLAudio.toggle(); });
+});
+</script>
     <div class="levels" id="levels" role="group" aria-label="难度">
       <button type="button" data-lv="beginner" title="9x9, 10 雷">初级</button>
       <button type="button" data-lv="intermediate" title="16x16, 40 雷">中级</button>
       <button type="button" data-lv="expert" title="30x16, 99 雷">专家</button>
       <button type="button" data-lv="screen" title="按窗口大小自动铺满">满屏</button>
       <button type="button" data-lv="custom" title="自己在设置里填">自定义</button>
+      <button type="button" id="nlMute" class="nl-mute-btn" title="开关全部音效" aria-pressed="false">🔊 音效</button>
     </div>
     <div class="wrapper">
       <button type="button" class="settings js-settings" aria-haspopup="true" aria-expanded="false" aria-label="Settings"></button>
@@ -719,11 +782,29 @@
   var music = document.getElementById('nlWinAudio');
   var laugh = document.getElementById('nlLoseAudio');
 
+  function muted () { return window.NLAudio && window.NLAudio.isMuted(); }
+
+  /* 静音时开图：不播；取消静音时如果图还开着，把声音补上 */
+  if (window.NLAudio) {
+    window.NLAudio.on(function (m) {
+      if (m) return;
+      if (ov.classList.contains('show') && music && music.paused) {
+        var p = music.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+      if (ovLose && ovLose.classList.contains('show') && laugh && laugh.paused) {
+        var l = laugh.play();
+        if (l && l.catch) l.catch(function () {});
+      }
+    });
+  }
+
   function show () {
     hideLose();
     ov.classList.add('show');
     if (music) {
       try { music.currentTime = 0; } catch (e) {}
+      if (muted()) return;
       var p = music.play();
       if (p && p.catch) p.catch(function () {});
     }
@@ -732,6 +813,7 @@
     if (ovLose) ovLose.classList.add('show');
     if (laugh) {
       try { laugh.currentTime = 0; } catch (e) {}
+      if (muted()) return;
       var lp = laugh.play();
       if (lp && lp.catch) lp.catch(function () {});
     }
@@ -769,6 +851,8 @@
 })();
 </script>
 
+
+
 <script>
 /* ===== 语音：左键 我是奶龙/我才是奶龙；右键 你是奶龙/你才是奶龙，各自循环、可叠加 ===== */
 var NL_SND = [      /* 左键 */
@@ -782,7 +866,7 @@ var NL_SND2 = [     /* 右键 */
 ];
 (function () {
   'use strict';
-  var AC = null, BUFS = [], BUFS2 = [], BUFS3 = [];
+  var AC = null, BUFS = [], BUFS2 = [], BUFS3 = [], MASTER = null;
   window.__nlClicks = 0;
   window.__nlFlags = 0;
 
@@ -816,6 +900,12 @@ var NL_SND2 = [     /* 右键 */
     decodeAll(NL_SND, BUFS);
     decodeAll(NL_SND2, BUFS2);
     decodeAll([NL_SND3], BUFS3);
+    MASTER = AC.createGain();
+    MASTER.gain.value = (window.NLAudio && window.NLAudio.isMuted()) ? 0 : 1;
+    MASTER.connect(AC.destination);
+    if (window.NLAudio) {
+      window.NLAudio.on(function (muted) { if (MASTER) MASTER.gain.value = muted ? 0 : 1; });
+    }
   }
 
   function play (bufs, st) {
@@ -830,7 +920,7 @@ var NL_SND2 = [     /* 右键 */
     var g = AC.createGain();
     g.gain.value = 0.9;
     src.connect(g);
-    g.connect(AC.destination);
+    g.connect(MASTER);
     src.start(0);
   }
 
@@ -878,7 +968,7 @@ var NL_SND2 = [     /* 右键 */
     var g = AC.createGain();
     g.gain.value = 0.9;
     src.connect(g);
-    g.connect(AC.destination);
+    g.connect(MASTER);
     src.start(0);
   }
 
@@ -889,7 +979,15 @@ var NL_SND2 = [     /* 右键 */
   }, true);
 
   window.__nlState = function () {
-    return { ac: AC && AC.state, d1: BUFS.filter(Boolean).length, d2: BUFS2.filter(Boolean).length, d3: BUFS3.filter(Boolean).length, i1: R.idx, i2: F.idx };
+    return {
+      ac: AC && AC.state,
+      d1: BUFS.filter(Boolean).length,
+      d2: BUFS2.filter(Boolean).length,
+      d3: BUFS3.filter(Boolean).length,
+      i1: R.idx, i2: F.idx,
+      muted: window.NLAudio ? window.NLAudio.isMuted() : null,
+      master: MASTER ? MASTER.gain.value : null
+    };
   };
 })();
 </script>
